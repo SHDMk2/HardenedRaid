@@ -907,6 +907,8 @@ namespace HardenedRaids
         public static void Apply(HarmonyLib.Harmony harmony)
         {
             if (!VehicleGate.Active) return;
+            Patch_ReactorGuard.Apply(harmony);   // R24 : avant le return anticipé ci-dessous
+            Patch_ClaimVehicle.Apply(harmony);   // lot abandon (R21)
             var m = HarmonyLib.AccessTools.Method("Vehicles.Ext_Vehicles:SpawnPawnNearVehicle");
             if (m == null) { Log.Warning("[Hardened Raids] Ext_Vehicles.SpawnPawnNearVehicle not found: dismounting will use the VF lord."); return; }
             harmony.Patch(m, prefix: new HarmonyLib.HarmonyMethod(typeof(Patch_SpawnNearVehicle), nameof(Prefix)));
@@ -1039,6 +1041,168 @@ namespace HardenedRaids
             VehiclePawn v = turret?.vehicle;
             if (v?.Faction == null || v.Faction.IsPlayer) return;
             if (target.Thing is Building_Turret t && t.ThreatDisabled(v)) __result = false;
+        }
+    }
+
+    // ---- explosions : réacteurs explosifs VF relancés sans fin sous CE
+    /// <summary>
+    /// VF <c>Reactor_Explosive.Hit</c> arme une explosion différée (TimedExplosion) à chaque coup sur un composant
+    /// abîmé, sans limite ni test d'instigateur. VF ne l'appelle que si le coup fait des dégâts, mais la compat VF de
+    /// CE (<c>VehicleArmorPatch.DamageComponent</c>) l'appelle à chaque coup, même dévié à 0 dégât : une explosion
+    /// Flame (pénétration 0) et les feux qu'elle allume relancent sans fin les réacteurs du véhicule, qui grossit à
+    /// chaque salve. On n'y touche pas côté CE : le prefix refuse d'armer une explosion
+    ///  (a) quand le véhicule en a déjà une en attente (au plus une à la fois : plus de croissance exponentielle) ;
+    ///  (b) quand le coup vient du véhicule lui-même (sa propre explosion, ou un feu qu'elle a allumé : le feu garde
+    ///      l'instigateur de l'explosion, DamageWorker_Flame → FireUtility.TryStartFireIn → Fire.DoFireDamage) ;
+    ///  (c) quand le coup est un dégât de feu sans arme, venu d'un véhicule (explosion ou feu d'un autre véhicule) ou
+    ///      d'un feu sans instigateur (feu « orphelin », comme ceux que CE attache aux pawns d'une case en feu).
+    /// Les tirs (arme renseignée), les explosions Bomb d'un autre véhicule et les feux allumés par un pawn arment
+    /// toujours normalement. Patch manuel (Vehicles.dll), réglage VehicleExplosionGuard ; rien de sauvegardé
+    /// (VF ne sauvegarde pas sa file d'explosions).
+    /// </summary>
+    public static class Patch_ReactorGuard
+    {
+        public static void Apply(HarmonyLib.Harmony harmony)
+        {
+            var m = HarmonyLib.AccessTools.Method("Vehicles.Reactor_Explosive:Hit");
+            if (m == null) { Log.Warning("[Hardened Raids] Reactor_Explosive.Hit not found: vehicle chain explosions are not guarded."); return; }
+            harmony.Patch(m, prefix: new HarmonyLib.HarmonyMethod(typeof(Patch_ReactorGuard), nameof(Prefix)));
+        }
+
+        public static bool Prefix(VehiclePawn vehicle, ref DamageInfo dinfo)
+        {
+            if (!HRSettings.VehicleExplosionGuard) return true;
+            try
+            {
+                if (vehicle == null) return true;
+                if (vehicle.AttachedExplosives > 0) return false;                          // (a)
+                Thing instigator = dinfo.Instigator;
+                if (instigator == vehicle) return false;                                   // (b)
+                if (dinfo.Def == DamageDefOf.Flame && dinfo.Weapon == null
+                    && (instigator is VehiclePawn || instigator is Fire)) return false;    // (c)
+                return true;
+            }
+            catch (Exception e)
+            {
+                Log.WarningOnce("[Hardened Raids] reactor guard: " + e.Message, 0x52454143);
+                return true;
+            }
+        }
+    }
+
+    // ---- feu : véhicules ininflammables (v1.12)
+    /// <summary>
+    /// VVE donne <c>Flammability 0.5</c> à ses véhicules (la base VF est à 0). Le feu s'accroche donc au véhicule et
+    /// le véhicule sert de combustible aux feux de ses cases (<c>Fire.DoComplexCalcs</c>) sans jamais être détruit :
+    /// le feu ne s'éteint plus. Sous CE, <c>Filth_Fuel</c> devient <c>IncendiaryFuel</c> (s'allume seul et accroche le
+    /// feu à ce qui est sur sa case) : la fuite d'un réservoir abîmé (<c>Reactor_FuelLeak</c>, réveillée par une
+    /// réparation ou un dégât) met le feu au véhicule, pour toujours. Flammability 0 sur toutes les VehicleDef :
+    /// <c>CanEverAttachFire</c> refuse, les feux ne prennent plus le véhicule pour combustible, et les feux déjà
+    /// accrochés s'éteignent au calcul suivant. Les dégâts directs (lance-flammes, explosions Flame) restent.
+    /// Réglage FireproofVehicles, réversible en jeu (valeurs d'origine gardées) ; rien de sauvegardé.
+    /// </summary>
+    public static class VehicleFireproof
+    {
+        private static Dictionary<ThingDef, float> original;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static void Apply()
+        {
+            if (original == null)
+            {
+                original = new Dictionary<ThingDef, float>();
+                foreach (VehicleDef v in DefDatabase<VehicleDef>.AllDefsListForReading)
+                {
+                    StatModifier m = v.statBases?.FirstOrDefault(s => s.stat == StatDefOf.Flammability);
+                    if (m != null && m.value > 0f) original[v] = m.value;
+                }
+            }
+            foreach (KeyValuePair<ThingDef, float> kv in original)
+            {
+                StatModifier m = kv.Key.statBases.First(s => s.stat == StatDefOf.Flammability);
+                m.value = HRSettings.FireproofVehicles ? 0f : kv.Value;
+            }
+            HRLog.Msg($"véhicules ininflammables : {(HRSettings.FireproofVehicles ? "oui" : "non")} ({original.Count} définitions)");
+        }
+    }
+
+    // ---- abandon : véhicules abandonnés en fin de raid, neutres et réclamables (R21)
+    /// <summary>
+    /// Véhicule laissé sur place en fin de raid (<see cref="LordJob_HRConvoy"/>, retraite) : faction nulle, puis bouton
+    /// « Réclamer » pour le joueur. VF n'offre aucune voie : <c>VehiclePawn.ClaimableBy</c> est faux sans
+    /// <c>def.building</c> (donc aussi <c>DeconstructibleBy</c>), et l'embarquement par menu contextuel exige la même
+    /// faction (<c>VehiclePawn.GetFloatMenuOptions</c>). Réclamation instantanée, refusée si un ennemi actif (pawn
+    /// debout, véhicule avec équipage) est à moins de <see cref="EnemyRadius"/> cases. Pas de JobDef, rien de sauvegardé
+    /// (la faction du véhicule l'est déjà par le jeu). Une fois au joueur : démontage, embarquement, réparation VF.
+    /// Patch manuel (VF optionnel), enregistré par <see cref="Patch_SpawnNearVehicle.Apply"/>.
+    /// </summary>
+    public static class Patch_ClaimVehicle
+    {
+        public const float EnemyRadius = 25f;
+        private static Texture2D icon;
+
+        public static void Apply(HarmonyLib.Harmony harmony)
+        {
+            var m = HarmonyLib.AccessTools.Method(typeof(VehiclePawn), nameof(VehiclePawn.GetGizmos));
+            if (m == null) { Log.Warning("[Hardened Raids] VehiclePawn.GetGizmos not found: abandoned vehicles cannot be claimed."); return; }
+            harmony.Patch(m, postfix: new HarmonyLib.HarmonyMethod(typeof(Patch_ClaimVehicle), nameof(Postfix)));
+        }
+
+        /// <summary>Sortie du lord faite par l'appelant ; ici : moteur coupé (sans équipage) et faction nulle.</summary>
+        public static void Release(Pawn v)
+        {
+            if (v is not VehiclePawn vp || !vp.Spawned) return;
+            try { if (vp.ignition.Drafted) vp.ignition.Drafted = false; }
+            catch (Exception e) { Log.WarningOnce("[Hardened Raids] vehicle shutdown: " + e.Message, vp.thingIDNumber ^ 0x4F4646); }
+            Map map = vp.Map;
+            map.GetComponent<ListerVehiclesRepairable>()?.NotifyVehicleDespawned(vp);   // R24 : retiré de la liste de l'ancienne faction
+            vp.SetFaction(null);
+        }
+
+        public static void Postfix(VehiclePawn __instance, ref IEnumerable<Gizmo> __result)
+        {
+            if (__instance == null || __instance.Faction != null || !__instance.Spawned || __instance.Destroyed) return;
+            Map map = __instance.Map;
+            if (!map.IsPlayerHome && map.mapPawns.FreeColonistsSpawnedCount == 0) return;   // carte du joueur
+            __result = __result.Append(MakeCommand(__instance));
+        }
+
+        private static Command_Action MakeCommand(VehiclePawn v)
+        {
+            icon ??= ContentFinder<Texture2D>.Get("UI/Designators/Claim", false) ?? BaseContent.BadTex;
+            var cmd = new Command_Action
+            {
+                defaultLabel = Strings.T("ClaimVehicle"),
+                defaultDesc = Strings.T("ClaimVehicleTip", Mathf.RoundToInt(EnemyRadius)),
+                icon = icon,
+                action = () => Claim(v),
+            };
+            if (EnemyNear(v)) cmd.Disable(Strings.T("ClaimVehicleEnemies"));
+            return cmd;
+        }
+
+        /// <summary>Ennemi actif du joueur à moins de EnemyRadius cases : pawn debout et éveillé, ou véhicule avec quelqu'un à bord.</summary>
+        public static bool EnemyNear(VehiclePawn v)
+        {
+            Map map = v.Map;
+            foreach (Verse.AI.IAttackTarget t in map.attackTargetsCache.TargetsHostileToFaction(Faction.OfPlayer))
+            {
+                Thing th = t.Thing;
+                if (th == null || th == v || !th.Spawned || !th.Position.InHorDistOf(v.Position, EnemyRadius)) continue;
+                if (th is VehiclePawn ov) { if (ov.AllPawnsAboard.Any()) return true; continue; }
+                if (GenHostility.IsActiveThreatToPlayer(t)) return true;
+            }
+            return false;
+        }
+
+        private static void Claim(VehiclePawn v)
+        {
+            if (v == null || v.Destroyed || !v.Spawned || v.Faction != null) return;
+            if (EnemyNear(v)) { Messages.Message(Strings.T("ClaimVehicleEnemies"), v, MessageTypeDefOf.RejectInput, false); return; }
+            v.SetFaction(Faction.OfPlayer);
+            v.Map.GetComponent<ListerVehiclesRepairable>()?.NotifyVehicleTookDamage(v);   // R24 : VF ne le fait pas au changement de faction
+            Messages.Message(Strings.T("MsgVehicleClaimed", v.LabelShort), v, MessageTypeDefOf.PositiveEvent, false);
+            HRLog.Msg($"{v.LabelShort} réclamé par le joueur.");
         }
     }
 }
