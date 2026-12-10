@@ -17,6 +17,12 @@ namespace HardenedRaids
     ///
     /// IMPORTANT : seules les méthodes de cette classe touchent aux types de VF. Les appelants vérifient
     /// VehicleGate.Active avant, pour que la classe ne soit jamais chargée sans le mod.
+    ///
+    /// IMPORTANT (v1.121) : aucun champ statique typé VF, même caché. En mode dev, le jeu lit le type de tous les champs
+    /// statiques de tous les mods (ReportProbablyMissingAttributes) ; sans VF, un tel champ interrompt le chargement avant
+    /// FloatMenuMakerMap.Init() et plus aucun ordre au clic droit. Le compilateur crée ces champs pour les lambdas sans
+    /// capture et les groupes de méthodes (Where(h => …), Any(Manual)) sur des types VF : écrire une boucle à la place.
+    /// check-vf-statics.sh (lancé par make-release.sh) le vérifie dans la DLL.
     /// </summary>
     public static class VehicleCompat
     {
@@ -26,10 +32,11 @@ namespace HardenedRaids
         private static List<VehicleDef> Catalog()
         {
             if (combatVehicles != null) return combatVehicles.Cast<VehicleDef>().ToList();
-            combatVehicles = DefDatabase<VehicleDef>.AllDefsListForReading
-                .Where(v => v.type == VehicleType.Land && (v.vehicleCategory & VehicleCategory.Combat) != 0
-                            && (v.enabled & VehicleEnabled.For.Raiders) != 0)
-                .Cast<ThingDef>().ToList();
+            combatVehicles = new List<ThingDef>();
+            foreach (VehicleDef v in DefDatabase<VehicleDef>.AllDefsListForReading)
+                if (v.type == VehicleType.Land && (v.vehicleCategory & VehicleCategory.Combat) != 0
+                    && (v.enabled & VehicleEnabled.For.Raiders) != 0)
+                    combatVehicles.Add(v);
             HRLog.Msg($"véhicules de combat disponibles : {string.Join(", ", combatVehicles.Select(v => $"{v.defName} ({(Class(v) == VClass.Ifv ? TransportCost(v) : Cost(v)):F0} pts, {Class(v)}{(Role(v) == FireRole.Direct ? "" : " " + Role(v))})"))}");
             return combatVehicles.Cast<VehicleDef>().ToList();
         }
@@ -169,9 +176,9 @@ namespace HardenedRaids
             List<VehicleDef> cands = Catalog().Where(v => (v.techLevel <= faction.def.techLevel || v.techLevel == TechLevel.Undefined)
                                                           && Class(v) != VClass.Ifv).ToList();
             if (cands.Count == 0) return res;
-            List<VehicleDef> fire = cands.Where(v => Class(v) == VClass.FireSupport).ToList();
-            List<VehicleDef> tanks = cands.Where(v => Class(v) == VClass.Tank).ToList();
-            List<VehicleDef> lights = cands.Where(v => Class(v) == VClass.Light).ToList();
+            List<VehicleDef> fire = OfClass(cands, VClass.FireSupport);
+            List<VehicleDef> tanks = OfClass(cands, VClass.Tank);
+            List<VehicleDef> lights = OfClass(cands, VClass.Light);
             if (lights.Count == 0) lights = tanks;
 
             float budget = points * HRSettings.VehiclePointShare;
@@ -179,7 +186,8 @@ namespace HardenedRaids
                                      maxVehicles > 0 ? maxVehicles : HRSettings.MaxVehicles);
             // plus le palier est haut, plus on préfère les gros blindés
             float exp = Mathf.Lerp(0f, 1.5f, Mathf.InverseLerp(HRSettings.VehicleMinTier, 6f, tierX));
-            float minCost = cands.Min(v => Cost(v));
+            float minCost = float.MaxValue;
+            foreach (VehicleDef v in cands) minCost = Mathf.Min(minCost, Cost(v));
             int left = wanted;
 
             bool Buy(List<VehicleDef> pool)
@@ -215,7 +223,12 @@ namespace HardenedRaids
         private static int TransportSeats(VehicleDef v) => Class(v) == VClass.Ifv ? Seats(v, true) : Seats(v, false);
 
         /// <summary>Places pour l'infanterie dans les blindés déjà choisis (équipage compris).</summary>
-        public static int SeatsIn(IEnumerable<ThingDef> defs) => defs.OfType<VehicleDef>().Sum(v => Seats(v, false));
+        public static int SeatsIn(IEnumerable<ThingDef> defs)
+        {
+            int n = 0;
+            foreach (ThingDef d in defs) if (d is VehicleDef v) n += Seats(v, false);
+            return n;
+        }
 
         /// <summary>
         /// Transports pour l'infanterie restante, un seul modèle par raid. Le prix par place visé monte avec le palier :
@@ -228,7 +241,7 @@ namespace HardenedRaids
             var res = new List<ThingDef>();
             if (tierX < HRSettings.VehicleMinTier || seatsNeeded <= 0 || HRSettings.MaxTransports <= 0) return res;
             List<VehicleDef> cands = TransportCatalog()
-                .Concat(Catalog().Where(v => Class(v) == VClass.Ifv))
+                .Concat(OfClass(Catalog(), VClass.Ifv))
                 .Where(v => (v.techLevel <= faction.def.techLevel || v.techLevel == TechLevel.Undefined) && TransportSeats(v) > 0)
                 .Distinct().ToList();
             if (cands.Count == 0) return res;
@@ -302,19 +315,31 @@ namespace HardenedRaids
         private static bool Manual(VehicleTurret t) => !t.CanAutoTarget || t.deployment == DeploymentType.Deployed;
 
         /// <summary>Véhicule dont une tourelle ne tire pas seule : tir sur ordre et/ou déploiement obligatoire.</summary>
-        public static bool IsFireSupport(Pawn v) =>
-            v is VehiclePawn vp && vp.CompVehicleTurrets != null && vp.CompVehicleTurrets.Turrets.Any(Manual);
+        public static bool IsFireSupport(Pawn v)
+        {
+            if (v is not VehiclePawn vp || vp.CompVehicleTurrets == null) return false;
+            foreach (VehicleTurret t in vp.CompVehicleTurrets.Turrets) if (Manual(t)) return true;
+            return false;
+        }
 
         /// <summary>Tourelle à tir courbe (artillerie, roquettes en cloche).</summary>
-        public static bool HasIndirectTurret(Pawn v) =>
-            v is VehiclePawn vp && vp.CompVehicleTurrets != null && vp.CompVehicleTurrets.Turrets.Any(t => t.ProjectileDef?.projectile?.flyOverhead ?? false);
+        public static bool HasIndirectTurret(Pawn v)
+        {
+            if (v is not VehiclePawn vp || vp.CompVehicleTurrets == null) return false;
+            foreach (VehicleTurret t in vp.CompVehicleTurrets.Turrets) if (t.ProjectileDef?.projectile?.flyOverhead ?? false) return true;
+            return false;
+        }
 
         public static bool IsDeployed(Pawn v) => v is VehiclePawn vp && vp.CompVehicleTurrets != null && vp.CompVehicleTurrets.Deployed;
         public static bool IsDeploying(Pawn v) => v is VehiclePawn vp && vp.CompVehicleTurrets != null && vp.CompVehicleTurrets.Deploying;
 
         /// <summary>Burya : la pièce ne tire que véhicule déployé. Scytheman : pas de déploiement, juste à l'arrêt.</summary>
-        public static bool NeedsDeploy(Pawn v) =>
-            v is VehiclePawn vp && vp.CompVehicleTurrets != null && vp.CompVehicleTurrets.Turrets.Any(t => Manual(t) && t.deployment == DeploymentType.Deployed);
+        public static bool NeedsDeploy(Pawn v)
+        {
+            if (v is not VehiclePawn vp || vp.CompVehicleTurrets == null) return false;
+            foreach (VehicleTurret t in vp.CompVehicleTurrets.Turrets) if (Manual(t) && t.deployment == DeploymentType.Deployed) return true;
+            return false;
+        }
 
         /// <summary>
         /// La cible la plus proche à portée d'une tourelle manuelle, sans tenir compte de l'angle de tir (le
@@ -324,7 +349,8 @@ namespace HardenedRaids
         {
             cell = IntVec3.Invalid;
             if (v is not VehiclePawn vp || !vp.Spawned || vp.CompVehicleTurrets == null) return false;
-            List<VehicleTurret> manual = vp.CompVehicleTurrets.Turrets.Where(t => Manual(t) && t.HasAmmo).ToList();
+            var manual = new List<VehicleTurret>();
+            foreach (VehicleTurret t in vp.CompVehicleTurrets.Turrets) if (Manual(t) && t.HasAmmo) manual.Add(t);
             if (manual.Count == 0) return false;
             float best = float.MaxValue;
             foreach (Verse.AI.IAttackTarget a in vp.Map.attackTargetsCache.GetPotentialTargetsFor(vp))
@@ -384,16 +410,26 @@ namespace HardenedRaids
         }
 
         // ------------------------------------------------------------ retraite
-        private static readonly JobGiver_ExitMapBest exitGiver = new JobGiver_ExitMapBest();
+        private static object exitGiver;   // JobGiver_ExitMapBest, typé object : voir l'en-tête de VehicleCompat
 
-        public static int FreeSeats(Pawn v) =>
-            v is VehiclePawn vp && vp.handlers != null ? vp.handlers.Sum(h => Mathf.Max(0, h.role.Slots - h.thingOwner.Count)) : 0;
+        public static int FreeSeats(Pawn v)
+        {
+            if (v is not VehiclePawn vp || vp.handlers == null) return 0;
+            int n = 0;
+            foreach (VehicleRoleHandler h in vp.handlers) n += Mathf.Max(0, h.role.Slots - h.thingOwner.Count);
+            return n;
+        }
 
         private static bool Moves(VehicleRoleHandler h) => (h.role.HandlingTypes & HandlingType.Movement) != 0;
 
         /// <summary>Places de pilote libres (véhicule qui ne peut pas rouler faute de conducteur).</summary>
-        public static int DriverSeats(Pawn v) =>
-            v is VehiclePawn vp && vp.handlers != null ? vp.handlers.Where(Moves).Sum(h => Mathf.Max(0, h.role.SlotsToOperate - h.thingOwner.Count)) : 0;
+        public static int DriverSeats(Pawn v)
+        {
+            if (v is not VehiclePawn vp || vp.handlers == null) return 0;
+            int n = 0;
+            foreach (VehicleRoleHandler h in vp.handlers) if (Moves(h)) n += Mathf.Max(0, h.role.SlotsToOperate - h.thingOwner.Count);
+            return n;
+        }
 
         public static bool NeedsCrew(Pawn v) => DriverSeats(v) > 0;
 
@@ -410,7 +446,9 @@ namespace HardenedRaids
                     if (vp.TryAddPawn(p, h)) return true;
             foreach (VehicleRoleHandler h in vp.handlers.Where(h => h.role.HandlingTypes != HandlingType.None && h.thingOwner.Count < h.role.SlotsToOperate && h.CanOperateRole(p)).ToList())
                 if (vp.TryAddPawn(p, h)) return true;
-            foreach (VehicleRoleHandler h in vp.handlers.Where(h => h.role.HandlingTypes == HandlingType.None && h.AreSlotsAvailable).ToList())
+            var passengerSeats = new List<VehicleRoleHandler>();
+            foreach (VehicleRoleHandler h in vp.handlers) if (h.role.HandlingTypes == HandlingType.None && h.AreSlotsAvailable) passengerSeats.Add(h);
+            foreach (VehicleRoleHandler h in passengerSeats)
                 if (vp.TryAddPawn(p, h)) return true;
             return vp.TryAddPawn(p);
         }
@@ -420,12 +458,19 @@ namespace HardenedRaids
         {
             if (v is not VehiclePawn vp || vp.handlers == null || !NeedsCrew(v)) return false;
             bool done = false;
-            foreach (VehicleRoleHandler seat in vp.handlers.Where(Moves).ToList())
+            var seats = new List<VehicleRoleHandler>();
+            foreach (VehicleRoleHandler h in vp.handlers) if (Moves(h)) seats.Add(h);
+            foreach (VehicleRoleHandler seat in seats)
             {
                 while (seat.thingOwner.Count < seat.role.SlotsToOperate)
                 {
-                    Pawn cand = vp.handlers.Where(h => !Moves(h)).SelectMany(h => h.thingOwner.InnerListForReading)
-                        .FirstOrDefault(x => !x.Downed && x.Faction == vp.Faction && seat.CanOperateRole(x));
+                    Pawn cand = null;
+                    foreach (VehicleRoleHandler h in vp.handlers)
+                    {
+                        if (Moves(h)) continue;
+                        cand = h.thingOwner.InnerListForReading.FirstOrDefault(x => !x.Downed && x.Faction == vp.Faction && seat.CanOperateRole(x));
+                        if (cand != null) break;
+                    }
                     if (cand == null || !cand.holdingOwner.TryTransferToContainer(cand, seat.thingOwner, true)) break;
                     done = true;
                 }
@@ -497,7 +542,8 @@ namespace HardenedRaids
             PromoteDriver(v);
             Ready(v);
             if (!vp.CanMoveFinal) return false;
-            Verse.AI.Job j = exitGiver.TryIssueJobPackage(vp, default(Verse.AI.JobIssueParams)).Job;
+            exitGiver ??= new JobGiver_ExitMapBest();
+            Verse.AI.Job j = ((JobGiver_ExitMapBest)exitGiver).TryIssueJobPackage(vp, default(Verse.AI.JobIssueParams)).Job;
             if (j == null) return false;
             vp.jobs.StartJob(j, Verse.AI.JobCondition.InterruptForced);
             return true;
@@ -603,18 +649,36 @@ namespace HardenedRaids
         // ------------------------------------------------------------ transports
         private static List<ThingDef> transports;
 
-        private static int Seats(VehicleDef vd, bool passengersOnly) =>
-            vd.properties?.roles?.Where(r => !passengersOnly || r.HandlingTypes == HandlingType.None).Sum(r => r.slots) ?? 0;
+        private static int Seats(VehicleDef vd, bool passengersOnly)
+        {
+            if (vd.properties?.roles == null) return 0;
+            int n = 0;
+            foreach (VehicleRole r in vd.properties.roles) if (!passengersOnly || r.HandlingTypes == HandlingType.None) n += r.slots;
+            return n;
+        }
+
+        private static bool HasDriverRole(VehicleDef vd)
+        {
+            foreach (VehicleRole r in vd.properties.roles) if ((r.HandlingTypes & HandlingType.Movement) != 0) return true;
+            return false;
+        }
+
+        private static List<VehicleDef> OfClass(List<VehicleDef> defs, VClass c)
+        {
+            var res = new List<VehicleDef>();
+            foreach (VehicleDef v in defs) if (Class(v) == c) res.Add(v);
+            return res;
+        }
 
         private static List<VehicleDef> TransportCatalog()
         {
             if (transports == null)
             {
-                transports = DefDatabase<VehicleDef>.AllDefsListForReading
-                    .Where(v => v.type == VehicleType.Land && (v.vehicleCategory & VehicleCategory.Combat) == 0
-                                && (v.enabled & VehicleEnabled.For.Raiders) != 0 && Seats(v, false) >= 3
-                                && v.properties.roles.Any(r => (r.HandlingTypes & HandlingType.Movement) != 0))
-                    .Cast<ThingDef>().ToList();
+                transports = new List<ThingDef>();
+                foreach (VehicleDef v in DefDatabase<VehicleDef>.AllDefsListForReading)
+                    if (v.type == VehicleType.Land && (v.vehicleCategory & VehicleCategory.Combat) == 0
+                        && (v.enabled & VehicleEnabled.For.Raiders) != 0 && Seats(v, false) >= 3 && HasDriverRole(v))
+                        transports.Add(v);
                 HRLog.Msg($"transports de troupes disponibles : {string.Join(", ", transports.Select(v => $"{v.defName} ({Seats((VehicleDef)v, false)} places, {TransportCost(v):F0} pts)"))}");
             }
             return transports.Cast<VehicleDef>().ToList();
@@ -674,16 +738,18 @@ namespace HardenedRaids
                     v = Spawn(vd);
                     if (v == null) continue;
                     int crewed = 0;
-                    foreach (VehicleRoleHandler h in v.handlers.Where(h => h.role.HandlingTypes != HandlingType.None))
-                        while (h.AreSlotsAvailable && pool.Count > 0 && Board(v, h, false)) crewed++;
+                    foreach (VehicleRoleHandler h in v.handlers)
+                        if (h.role.HandlingTypes != HandlingType.None)
+                            while (h.AreSlotsAvailable && pool.Count > 0 && Board(v, h, false)) crewed++;
                     if (crewed == 0)
                     {
                         HRLog.Msg($"véhicule {vd.defName} : aucun équipage possible ({v.handlers.Count} postes, {pool.Count} raiders disponibles) -> retiré.");
                         v.Destroy();
                         continue;
                     }
-                    foreach (VehicleRoleHandler h in v.handlers.Where(h => h.role.HandlingTypes == HandlingType.None))
-                        while (h.AreSlotsAvailable && pool.Count > 0 && Board(v, h, true)) { }
+                    foreach (VehicleRoleHandler h in v.handlers)
+                        if (h.role.HandlingTypes == HandlingType.None)
+                            while (h.AreSlotsAvailable && pool.Count > 0 && Board(v, h, true)) { }
                     vehicles.Add(v);
                 }
                 catch (Exception e)
@@ -693,7 +759,8 @@ namespace HardenedRaids
                 }
             }
             // 2. camions achetés au plan (tout le monde débarque) ; ceux qui restent vides ne viennent pas
-            List<VehicleDef> trucks = defs.OfType<VehicleDef>().Where(IsTruck).ToList();
+            var trucks = new List<VehicleDef>();
+            foreach (ThingDef d in defs) if (d is VehicleDef vd && IsTruck(vd)) trucks.Add(vd);
             VehicleDef truckDef = trucks.FirstOrDefault();
             int nTrucks = 0;
             foreach (VehicleDef td in trucks)
@@ -706,7 +773,11 @@ namespace HardenedRaids
                     t = Spawn(truckDef);
                     if (t == null) break;
                     int aboard = 0;
-                    foreach (VehicleRoleHandler h in t.handlers.OrderByDescending(h => (h.role.HandlingTypes & HandlingType.Movement) != 0 ? 1 : 0))
+                    // postes de pilote d'abord, puis les autres, dans l'ordre de la liste
+                    var order = new List<VehicleRoleHandler>();
+                    foreach (VehicleRoleHandler h in t.handlers) if (Moves(h)) order.Add(h);
+                    foreach (VehicleRoleHandler h in t.handlers) if (!Moves(h)) order.Add(h);
+                    foreach (VehicleRoleHandler h in order)
                         while (h.AreSlotsAvailable && pool.Count > 0 && Board(t, h, true)) aboard++;
                     if (aboard == 0 || !t.CanMoveFinal)
                     {
@@ -1139,7 +1210,6 @@ namespace HardenedRaids
     public static class Patch_ClaimVehicle
     {
         public const float EnemyRadius = 25f;
-        private static Texture2D icon;
 
         public static void Apply(HarmonyLib.Harmony harmony)
         {
@@ -1169,12 +1239,11 @@ namespace HardenedRaids
 
         private static Command_Action MakeCommand(VehiclePawn v)
         {
-            icon ??= ContentFinder<Texture2D>.Get("UI/Designators/Claim", false) ?? BaseContent.BadTex;
             var cmd = new Command_Action
             {
                 defaultLabel = Strings.T("ClaimVehicle"),
                 defaultDesc = Strings.T("ClaimVehicleTip", Mathf.RoundToInt(EnemyRadius)),
-                icon = icon,
+                icon = HRTextures.Claim,
                 action = () => Claim(v),
             };
             if (EnemyNear(v)) cmd.Disable(Strings.T("ClaimVehicleEnemies"));

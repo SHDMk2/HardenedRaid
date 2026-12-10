@@ -135,7 +135,9 @@ namespace HardenedRaids
         private static int Crew(VehiclePawn v, List<Pawn> defenders)
         {
             int n = 0;
-            foreach (VehicleRoleHandler h in v.handlers.Where(h => (h.role.HandlingTypes & HandlingType.Turret) != 0).ToList())
+            var gunnerSeats = new List<VehicleRoleHandler>();
+            foreach (VehicleRoleHandler h in v.handlers) if ((h.role.HandlingTypes & HandlingType.Turret) != 0) gunnerSeats.Add(h);
+            foreach (VehicleRoleHandler h in gunnerSeats)
             {
                 while (h.AreSlotsAvailable)
                 {

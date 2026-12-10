@@ -8,6 +8,7 @@ DST="${1:-$HOME/HardenedRaidsRelease}"
 
 [ -d "$HOME/.dotnet" ] && export DOTNET_ROOT="$HOME/.dotnet" PATH="$HOME/.dotnet:$PATH"
 dotnet build "$SRC/Source/HardenedRaids/HardenedRaids.csproj" -c Release -v q -nologo
+"$SRC/check-vf-statics.sh" "$SRC/Assemblies/HardenedRaids.dll"
 
 PFID=""
 [ -f "$DST/About/PublishedFileId.txt" ] && PFID="$(cat "$DST/About/PublishedFileId.txt")"

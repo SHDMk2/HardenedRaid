@@ -14,6 +14,11 @@ other location: `dotnet build -c Release -p:VFDir=/path/to/Assemblies`. Vehicle 
 
 Clean upload copy (no .git/bin/obj): `./make-release.sh [destination]` (default `~/HardenedRaidsRelease`, never inside `Mods/`).
 
+The release script runs `./check-vf-statics.sh` (needs `ilspycmd`): it fails if the DLL has a static field typed with a
+Vehicle Framework type. Without VF in dev mode, RimWorld's startup check reads every static field type, throws, and
+skips `FloatMenuMakerMap.Init` (no right-click orders). Lambdas without captures and method groups over VF types create
+such fields (compiler caches): write a loop instead.
+
 ## Structure
 
 | File | Role |
@@ -37,6 +42,7 @@ Clean upload copy (no .git/bin/obj): `./make-release.sh [destination]` (default 
 | `SupportTeams.cs` | support teams (forward camp during an assault, only on a clear spot: none at the map edge) + enemy turret resupply (ammo crates next to the gunner, outside the other pieces) |
 | `TurretManning.cs` | enemy turret crews: one dedicated gunner per built manned piece in siege / support camps (vanilla ManClosestTurret duty), AI may man an already loaded turret without ammo on the ground (vanilla / CE job givers), occupant-only bunkers (Fortifications) left out of the catalogs |
 | `Convoy.cs` | enemy convoy: approach, dismount, truck turrets, fire support, retreat and re-boarding, vehicles left behind on retreat released (neutral) (`Defs/HR_AI.xml`); siege convoys stop at the siege spot (trucks behind the camp, tanks on its flanks, no truck turret) and their tanks hold the camp until the siege assaults (state read from the siege lord, nothing saved) |
+| `HRTextures.cs` | mod textures, loaded on the main thread at startup (`[StaticConstructorOnStartup]`) |
 | `VehicleCompat.cs` | enemy vehicles through Vehicle Framework (with `SettlementVehicles.cs`, the only files touching VF types); chain-explosion guard on `Reactor_Explosive.Hit` for every vehicle (one pending explosion, no self / vehicle-fire re-trigger; setting); fireproof vehicles (`VehicleFireproof`: Flammability 0 on every VehicleDef, reversible; setting); "Claim" button on neutral vehicles |
 | `RaidContext.cs` | one context per raid (stack), safe for nested raids; planned waves and vehicles of the main group |
 | `WaveCaps.cs` | per-wave cap of the vanilla fallback, of human raids with tiers disabled and of non-human raids (mechanoids…) |
