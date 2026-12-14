@@ -1,0 +1,34 @@
+# v1.122 — tests manuels : compatibilité Vanilla Gravship Expanded
+
+Correctif : les armes de gravship (pièces qui exigent un terrain fourni seulement par une fondation, comme la
+sous-structure, ou artillerie de vaisseau VGE `CompProperties_WorldArtillery`) sortent du catalogue des camps de
+siège, des équipes d'appui, des tourelles de colonie et des tourelles de camion.
+
+Mode dev conseillé (logs Hardened Raids visibles). Repère : la ligne de log « siège : catalogue — … » au chargement.
+
+## A. Sans VGE : rien ne change
+
+1. **Jeu de base + Hardened Raids, sans Odyssey.** Lancer une partie. La ligne « siège : catalogue » liste les mêmes
+   artilleries et tourelles qu'en v1.121, et « armes de gravship écartées () » est vide. Aucune erreur rouge.
+2. **Jeu de base + Odyssey + Hardened Raids.** Même vérification : même catalogue qu'en v1.121, liste « armes de
+   gravship écartées » vide.
+3. **Avec ta liste de mods habituelle (CE, Fortifications, VFE Security…) sans VGE.** Comparer la ligne
+   « siège : catalogue » avec celle d'un log v1.121 : identique.
+4. Siège forcé (palier 2+) : le camp se monte comme avant (artillerie au parc, arc de tourelles, sacs de sable).
+
+## B. Avec VGE Chapter 1 + Chapter 2 (+ Odyssey)
+
+5. Au chargement : « armes de gravship écartées » liste au moins `VGE_GaussGun`, `VGE_JavelinPod`,
+   `VGE_GaussHowitzer`, `VGE_JavelinLauncher`. Aucune arme VGE dans les listes « artilleries » et « tourelles ».
+6. Siège forcé (palier 2+), y compris sur une carte où traînent des sous-structures (épave, sous-structure
+   endommagée) : aucun plan d'arme VGE, le camp se monte avec les autres pièces.
+7. Attaque d'une colonie ennemie (palier 2+) : aucune arme VGE parmi les tourelles périphériques (log « colonie … :
+   tourelles périphériques … »).
+8. Avec Vehicle Framework : raid motorisé avec camions, aucune arme VGE déchargée (log « tourelles de camion »).
+
+## C. Raids VGE (pas de changement de code, vérifier seulement qu'il n'y a pas d'erreur)
+
+9. Raid Salvagers en dropship (stratégie Siege si possible) : bombardement, atterrissage, camp de siège correct.
+10. Même raid découpé en vagues : noter le comportement (un bombardement + un dropship par vague ?) pour décider
+    s'il faut changer quelque chose.
+11. Raid de gravship ennemi : pas d'erreur ; l'équipage reste vanilla (non modifié par Hardened Raids).

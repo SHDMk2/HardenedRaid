@@ -219,14 +219,39 @@ namespace HardenedRaids
 
         private static List<ThingDef> artilleryDefs, turretDefs, coverDefs, parapetDefs;
 
+        /// <summary>Affordances fournies par au moins un sol naturel ou un plancher (pas une fondation de gravship).</summary>
+        private static HashSet<TerrainAffordanceDef> groundAffordances;
+
+        /// <summary>
+        /// Arme de gravship (v1.122) : elle exige un terrain que seule une fondation fournit (sous-structure d'Odyssey,
+        /// de Vanilla Gravship Expanded…), ou c'est une pièce d'artillerie de vaisseau de VGE (comp WorldArtillery, lu
+        /// par son nom). Un raid ne la construit pas au sol. Le jeu de base et Odyssey n'ont aucune tourelle de ce
+        /// genre : sans ces mods, le catalogue ne change pas.
+        /// </summary>
+        public static bool IsShipOnly(ThingDef d)
+        {
+            if (d.comps != null && d.comps.Any(c => c.GetType().Name == "CompProperties_WorldArtillery")) return true;
+            TerrainAffordanceDef need = d.GetTerrainAffordanceNeed(StuffFor(d));
+            if (need == null) return false;
+            groundAffordances ??= new HashSet<TerrainAffordanceDef>(DefDatabase<TerrainDef>.AllDefs
+                .Where(t => !t.isFoundation && t.affordances != null).SelectMany(t => t.affordances));
+            return !groundAffordances.Contains(need);
+        }
+
         private static bool Contains(string s, string part) => s.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0;
 
         public static void EnsureCatalog()
         {
             if (artilleryDefs != null) return;
+            // armes de gravship (sous-structure) : jamais dans un camp, ni en artillerie ni en tourelle
+            var shipOnly = new List<ThingDef>();
             artilleryDefs = DefDatabase<ThingDef>.AllDefs.Where(d =>
-                d.building?.turretGunDef != null && IsArtillery(d) && d.BuildableByPlayer && !NeedsPower(d)
-                && !TurretManning.RequiresOccupant(d) && !IsSpotter(d)).ToList();
+            {
+                if (d.building?.turretGunDef == null || !IsArtillery(d) || !d.BuildableByPlayer || NeedsPower(d)
+                    || TurretManning.RequiresOccupant(d) || IsSpotter(d)) return false;
+                if (IsShipOnly(d)) { shipOnly.Add(d); return false; }
+                return true;
+            }).ToList();
             // tourelles : servies (autocanon, mitrailleuse...) ou automatiques, sans électricité, au plus 5×5 ;
             // ni artillerie, ni anti-aérien, ni projecteur
             var antiAir = new List<ThingDef>();
@@ -236,6 +261,7 @@ namespace HardenedRaids
                 if (d.size.x > 5 || d.size.z > 5 || !GunHarms(d.building.turretGunDef) || IsSpotter(d)) return false;
                 if (TurretManning.RequiresOccupant(d)) return false;   // bunkers à occupant : l'IA n'y entre pas, ils ne tireraient jamais
                 if (IsAntiAir(d)) { antiAir.Add(d); return false; }
+                if (IsShipOnly(d)) { shipOnly.Add(d); return false; }
                 return true;
             }).ToList();
             // sacs de sable (1×1, et 1×2 / 2×2 de Fortifications Citadel) ; les tranchées (fillPercent 0, 5 000 à
@@ -252,6 +278,7 @@ namespace HardenedRaids
             HRLog.Msg($"siège : catalogue — {artilleryDefs.Count} artilleries ({string.Join(", ", artilleryDefs.Select(d => d.defName))}), "
                       + $"{turretDefs.Count} tourelles ({turretDefs.Count(d => d.HasComp<CompMannable>())} servies : {string.Join(", ", turretDefs.Select(d => d.defName))}), "
                       + $"anti-aériens écartés ({string.Join(", ", antiAir.Select(d => d.defName))}), "
+                      + $"armes de gravship écartées ({string.Join(", ", shipOnly.Select(d => d.defName))}), "
                       + $"couvertures ({string.Join(", ", coverDefs.Select(d => d.defName))}), parapets ({string.Join(", ", parapetDefs.Select(d => d.defName))}).");
         }
 
