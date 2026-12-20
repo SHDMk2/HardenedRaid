@@ -32,3 +32,18 @@ Mode dev conseillé (logs Hardened Raids visibles). Repère : la ligne de log «
 10. Même raid découpé en vagues : noter le comportement (un bombardement + un dropship par vague ?) pour décider
     s'il faut changer quelque chose.
 11. Raid de gravship ennemi : pas d'erreur ; l'équipage reste vanilla (non modifié par Hardened Raids).
+
+## D. Dotations : matières et couverture (retour GVLT)
+
+Repère : ligne de log « catalogue : matières interdites aux factions néolithiques / médiévales : … » au chargement,
+et ligne « armure : … » du plan de raid (mode dev → Hardened Raids → aperçu du plan de raid).
+
+12. Au chargement, la liste des matières interdites contient au moins `Synthread` et `Hyperweave`, et ni `Cloth`, ni
+    les cuirs, ni `WoodLog`, ni les métaux. Si `DevilstrandCloth` y figure, c'est la recherche de culture qui le place.
+13. Aperçu de raid tribal (impids ou tribu vanilla) aux paliers N2, N4, N5 : aucune pièce en synthread ou hyperweave,
+    armes comprises. Raid pirate T4-T5 : rien ne change par rapport à avant (hyperweave possible, comme vanilla).
+14. Les mêmes aperçus : chaque dotation contient une pièce qui couvre les jambes (pantalon, tenue tribale, armure
+    intégrale) et une qui couvre le torse. Avec une armure de marine ou une tenue tribale, pas de pantalon en plus.
+15. Raid réel tribal et pirate : aucun raider sans pantalon ; le blindage (armure + casque) est le même qu'avant à
+    budget égal.
+16. Avec Combat Extended : le gilet tactique / sac est toujours là, et le pantalon aussi.
