@@ -14,8 +14,41 @@ namespace HardenedRaids
         public int tierIndex;
         public TierDef tier;
         public int count;
-        public Loadout loadout;
+        public Loadout loadout;             // dotation de référence
+        public List<Loadout> variants;      // autres dotations du groupe (réglage d'uniformisation < 100 %), vide sinon
         public float price;    // prix moyen prévu d'un raider du groupe (points)
+
+        /// <summary>Dotation d'un raider : la référence avec la probabilité du réglage d'uniformisation, sinon une variante.</summary>
+        public Loadout Pick(System.Random rng)
+        {
+            if (variants == null || variants.Count == 0 || rng.NextDouble() < HRSettings.Standardization) return loadout;
+            return variants[rng.Next(variants.Count)];
+        }
+
+        /// <summary>Dotations du groupe : la référence, plus des variantes de plus en plus dispersées quand l'uniformisation baisse.</summary>
+        public static (Loadout main, List<Loadout> variants, float price) Build(FactionDef f, TierDef tier, int tierIndex, bool needBreacher,
+                                                                               System.Random rng, ArmorGate gate)
+        {
+            Loadout main = Loadouts.BuildLoadout(f, tier, needBreacher, rng, gate);
+            float price = Pricing.ExpectedPrice(f, tier, tierIndex, main);
+            var variants = new List<Loadout>();
+            float u = HRSettings.Standardization;
+            if (u >= 0.999f) return (main, variants, price);
+            int n = 1 + Mathf.CeilToInt((1f - u) * (MaxVariants - 1));
+            float spread = 1f - u;
+            float sum = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                Loadout v = Loadouts.BuildLoadout(f, tier, needBreacher, rng, gate, spread);
+                variants.Add(v);
+                sum += Pricing.ExpectedPrice(f, tier, tierIndex, v);
+            }
+            // espérance sur le tirage de Pick
+            price = u * price + (1f - u) * sum / n;
+            return (main, variants, price);
+        }
+
+        public const int MaxVariants = 8;
     }
 
     /// <summary>Modèle C : une troupe au palier bas + un noyau au palier haut, proportion continue.</summary>
@@ -53,10 +86,9 @@ namespace HardenedRaids
 
             // dotations d'abord : le prix d'un raider dépend de ce qu'il porte
             if (!gateGiven) gate = ArmorGate.For(points);
-            Loadout loLoadout = Loadouts.BuildLoadout(f, ladder[lo], needBreacher, rng, gate);
-            Loadout hiLoadout = lo == hi ? loLoadout : Loadouts.BuildLoadout(f, ladder[hi], needBreacher, rng, gate);
-            float loPrice = Pricing.ExpectedPrice(f, ladder[lo], lo, loLoadout);
-            float hiPrice = lo == hi ? loPrice : Pricing.ExpectedPrice(f, ladder[hi], hi, hiLoadout);
+            var loB = GroupPlan.Build(f, ladder[lo], lo, needBreacher, rng, gate);
+            var hiB = lo == hi ? loB : GroupPlan.Build(f, ladder[hi], hi, needBreacher, rng, gate);
+            float loPrice = loB.price, hiPrice = hiB.price;
             float avg = Mathf.Max(1f, (1f - frac) * loPrice + frac * hiPrice);
 
             var p = new RaidPlan { faction = f, points = points, tierX = x, gate = gate, frac = frac, avgPrice = avg };
@@ -81,8 +113,8 @@ namespace HardenedRaids
 
             int k = Mathf.RoundToInt(p.thisWave * frac);
             if (k > 0)
-                p.core = new GroupPlan { name = "noyau", tierIndex = hi, tier = ladder[hi], count = k, loadout = hiLoadout, price = hiPrice };
-            p.troop = new GroupPlan { name = "troupe", tierIndex = lo, tier = ladder[lo], count = p.thisWave - k, loadout = loLoadout, price = loPrice };
+                p.core = new GroupPlan { name = "noyau", tierIndex = hi, tier = ladder[hi], count = k, loadout = hiB.main, variants = hiB.variants, price = hiPrice };
+            p.troop = new GroupPlan { name = "troupe", tierIndex = lo, tier = ladder[lo], count = p.thisWave - k, loadout = loB.main, variants = loB.variants, price = loPrice };
             p.ncos = Pricing.NcoCount(p.thisWave);
             p.officers = Pricing.OfficerCount(p.thisWave);
             return p;
@@ -113,6 +145,9 @@ namespace HardenedRaids
                 if (g == null || g.count <= 0) continue;
                 sb.AppendLine($"   [{g.name}] {g.count}× {g.tier.label} à ~{g.price:F0} pts — skill {g.tier.combatSkill.min}-{g.tier.combatSkill.max}, implants {g.tier.implantCount.min}-{g.tier.implantCount.max}");
                 sb.AppendLine($"      {g.loadout.Describe()}");
+                if (g.variants != null)
+                    for (int i = 0; i < g.variants.Count; i++)
+                        sb.AppendLine($"      variante {i + 1} ({(1f - HRSettings.Standardization) / g.variants.Count:P0}) : {g.variants[i].Describe()}");
             }
             return sb.ToString().TrimEnd();
         }
@@ -127,6 +162,7 @@ namespace HardenedRaids
         public int tierIndex;
         public TierDef tier;
         public Loadout loadout;
+        public GroupPlan group;            // noyau ou troupe (la dotation peut être une variante du groupe)
         public Role role;
         public Rank rank;
         public List<ThingDef> implants;
@@ -338,8 +374,8 @@ namespace HardenedRaids
             List<Slot> slots = BuildSlots(parms, groupMaker, plan, plan.thisWave, rng, seed);
             if (slots.Count == 0) return false;
             MarkRequiredBreachers(slots, parms, isRequired);
-            AssignRoles(slots.Where(s => s.loadout == plan.core?.loadout).ToList());
-            AssignRoles(slots.Where(s => s.loadout == plan.troop.loadout).ToList());
+            AssignRoles(slots.Where(s => s.group != null && s.group == plan.core).ToList());
+            AssignRoles(slots.Where(s => s.group == plan.troop).ToList());
 
             // ---- grades (chef d'abord, puis noyau) : 1 officier / 100, 1 sous-officier / 10 ; implants tirés ici pour le prix
             int nOff = Pricing.OfficerCount(slots.Count), nNco = Pricing.NcoCount(slots.Count);
@@ -468,7 +504,7 @@ namespace HardenedRaids
                 slots.Add(new Slot
                 {
                     kind = kind, xenotype = order[i].Xenotype, faction = parms.faction,
-                    tierIndex = ti, tier = ladder[ti], loadout = g.loadout, role = Role.Main, rank = Rank.Soldier, rng = rng,
+                    tierIndex = ti, tier = ladder[ti], loadout = g.Pick(rng), group = g, role = Role.Main, rank = Rank.Soldier, rng = rng,
                 });
             }
             return slots;

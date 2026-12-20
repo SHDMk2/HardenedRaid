@@ -13,6 +13,7 @@ namespace HardenedRaids
         public static bool EnableTiers = true;
         public static float CostFactor = 1f;            // multiplie le coût de chaque palier (>1 = moins de raiders, <1 = plus)
         public static float TierSpeed = 1f;             // >1 = on atteint les hauts paliers avec moins de points
+        public static float Standardization = 1f;       // part des raiders d'un groupe sur la dotation de référence ; le reste sur des variantes
         public static bool AddCyberbrains = true;       // GiTS Cyberbrains (si présent)
         public static float ValueDivisor = 40f;         // $ d'équipement par point (calé sur vanilla)
         public static bool ArmorGate = true;            // armures et mécanoïdes blindés limités par les points et la recherche de la colonie
@@ -79,6 +80,7 @@ namespace HardenedRaids
             Scribe_Values.Look(ref EnableTiers, "EnableTiers", true);
             Scribe_Values.Look(ref CostFactor, "CostFactor", 1f);
             Scribe_Values.Look(ref TierSpeed, "TierSpeed", 1f);
+            Scribe_Values.Look(ref Standardization, "Standardization", 1f);
             Scribe_Values.Look(ref AddCyberbrains, "AddCyberbrains", true);
             Scribe_Values.Look(ref ValueDivisor, "ValueDivisor", 40f);
             Scribe_Values.Look(ref ArmorGate, "ArmorGate", true);
@@ -173,6 +175,8 @@ namespace HardenedRaids
             CostFactor = Mathf.Round(CostFactor * 20f) / 20f;
             TierSpeed = l.SliderLabeled(Strings.T("TierSpeed", TierSpeed.ToString("F2")), TierSpeed, 0.5f, 3f, 0.5f, Strings.T("TierSpeedTip"));
             TierSpeed = Mathf.Round(TierSpeed * 20f) / 20f;
+            Standardization = Mathf.Round(l.SliderLabeled(Strings.T("Standardization", Standardization.ToString("P0")), Standardization, 0f, 1f, 0.5f,
+                Strings.T("StandardizationTip")) * 10f) / 10f;
             l.CheckboxLabeled(Strings.T("Cyberbrains"), ref AddCyberbrains);
             ValueDivisor = Mathf.Round(l.SliderLabeled(Strings.T("ValueDivisor", ValueDivisor.ToString("F0")), ValueDivisor, 15f, 100f, 0.5f, Strings.T("ValueDivisorTip")));
             l.CheckboxLabeled(Strings.T("ArmorGate"), ref ArmorGate, Strings.T("ArmorGateTip"));

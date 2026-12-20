@@ -47,3 +47,19 @@ et ligne « armure : … » du plan de raid (mode dev → Hardened Raids → ape
 15. Raid réel tribal et pirate : aucun raider sans pantalon ; le blindage (armure + casque) est le même qu'avant à
     budget égal.
 16. Avec Combat Extended : le gilet tactique / sac est toujours là, et le pantalon aussi.
+
+## E. Réglage « Uniformisation de l'équipement » (point 3 du retour GVLT)
+
+Repère : aperçu du plan de raid (mode dev → Hardened Raids) : sous chaque groupe, la dotation de référence puis les
+lignes « variante N (x %) ».
+
+17. Réglage à 100 % (défaut) : aucune ligne « variante », dotations identiques à celles d'avant ce réglage (même
+    graine = mêmes objets).
+18. Réglage à 70 % : 4 variantes par groupe, proches de la référence ; en jeu, environ 7 raiders sur 10 portent la
+    référence.
+19. Réglage à 0 % : 8 variantes par groupe, nettement différentes (armes et tenues) ; plus aucun groupe uniforme.
+    Toujours pas de synthread / hyperweave chez les tribaux, toujours un pantalon.
+20. À 0 % puis à 100 %, même menace : l'effectif du raid reste du même ordre (le prix suit l'équipement réel).
+21. Raid en plusieurs vagues à 50 % : les vagues suivantes ont les mêmes variantes que la première.
+22. Gros raid (300 raiders, 0 %) : pas de gel notable au déclenchement (8 variantes × 2 groupes à calculer).
+23. Le réglage se sauvegarde (quitter / relancer le jeu) et s'affiche en anglais et en français.

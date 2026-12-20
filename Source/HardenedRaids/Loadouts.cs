@@ -290,9 +290,10 @@ namespace HardenedRaids
         }
 
         /// <param name="shields">false : aucun équipement bouclier ; true : autorisés s'ils ne gênent pas <paramref name="weapon"/>.</param>
+        /// <param name="spread">0 = dotation de référence ; 1 = choix très dispersé (variantes, réglage d'uniformisation).</param>
         /// <param name="coverFund">argent en plus (reste du budget arme), seulement pour couvrir les zones obligatoires.</param>
         public static List<ThingStuffPair> BuildApparelSet(FactionTables t, float budget, Random rng, bool shields = false, ThingDef weapon = null, ArmorGate gate = null,
-                                                           float coverFund = 0f)
+                                                           float coverFund = 0f, float spread = 0f)
         {
             var set = new List<ThingStuffPair>();
             if (apparelPairs == null) return set;
@@ -303,7 +304,7 @@ namespace HardenedRaids
             var jitter = new Dictionary<ThingStuffPair, float>();
             float J(ThingStuffPair p)
             {
-                if (!jitter.TryGetValue(p, out float j)) jitter[p] = j = 0.95f + 0.1f * (float)rng.NextDouble();
+                if (!jitter.TryGetValue(p, out float j)) jitter[p] = j = 1f + ((float)rng.NextDouble() - 0.5f) * (0.1f + 0.8f * spread);
                 return ApparelScore(p) * j;
             }
             bool Fits(ThingStuffPair p) => p.Price <= left && Compatible(set, p);
@@ -336,9 +337,15 @@ namespace HardenedRaids
                          .OrderByDescending(J).Take(20))
             {
                 var withBody = new List<ThingStuffPair>(set) { b };
-                if (reserve && Free(withBody) < 0f) continue;   // plus de quoi couvrir jambes / torse
-                List<ThingStuffPair> ok = helmets.Where(h => h.thing != b.thing && Compatible(withBody, h)
-                                                              && (reserve ? Free(new List<ThingStuffPair>(withBody) { h }) >= 0f : h.Price <= left - b.Price)).ToList();
+                float free = Free(withBody);
+                if (reserve && free < 0f) continue;   // plus de quoi couvrir jambes / torse
+                List<ThingStuffPair> cover = CheapestCover(withBody, cands);
+                // casque qui ne touche ni la couverture ni les zones obligatoires : la réserve ne change pas
+                bool HelmetFits(ThingStuffPair h) =>
+                    !reserve ? h.Price <= left - b.Price
+                    : !Required.Any(g => Covers(h, g)) && Compatible(cover, h) ? h.Price <= free
+                    : Free(new List<ThingStuffPair>(withBody) { h }) >= 0f;
+                List<ThingStuffPair> ok = helmets.Where(h => h.thing != b.thing && Compatible(withBody, h) && HelmetFits(h)).ToList();
                 ThingStuffPair? h = null;
                 float match = 0f;
                 if (ok.Count > 0)
@@ -430,14 +437,17 @@ namespace HardenedRaids
             weaponPairs.Where(p => p.Price <= budget && t.StuffAllowed(p.stuff) && filter(p.thing) && (ignoreTags || Intersects(p.thing.weaponTags, t.weaponTags))
                                    && !PawnWeaponGenerator.IsDerpWeapon(p.thing, p.stuff)).ToList();
 
-        /// <summary>Parmi les 3 meilleures (par valeur), une au hasard pondéré : variété d'un raid à l'autre, uniformité dans le raid.</summary>
-        private static ThingStuffPair? PickTop(List<ThingStuffPair> cands, Random rng)
+        /// <summary>Parmi les 3 meilleures (par valeur), une au hasard pondéré : variété d'un raid à l'autre, uniformité dans le raid.
+        /// <paramref name="spread"/> élargit le choix (jusqu'aux 8 meilleures) et aplatit les poids.</summary>
+        private static ThingStuffPair? PickTop(List<ThingStuffPair> cands, Random rng, float spread = 0f)
         {
             if (cands.Count == 0) return null;
+            int n = 3 + (int)Math.Round(5f * spread);
             // une seule matière par arme : la plus chère
             List<ThingStuffPair> best = cands.GroupBy(p => p.thing).Select(g => g.OrderByDescending(p => p.Price).First())
-                .OrderByDescending(p => p.Price).Take(3).ToList();
-            float[] w = { 3f, 2f, 1f };
+                .OrderByDescending(p => p.Price).Take(n).ToList();
+            float[] w = new float[best.Count];
+            for (int i = 0; i < best.Count; i++) w[i] = 1f + (2 - Math.Min(i, 2)) * (1f - spread);   // 3, 2, 1 puis 1… ; tous à 1 si spread = 1
             float total = 0f;
             for (int i = 0; i < best.Count; i++) total += w[i];
             double r = rng.NextDouble() * total;
@@ -449,21 +459,22 @@ namespace HardenedRaids
             return best[0];
         }
 
-        public static Loadout BuildLoadout(FactionDef f, TierDef tier, bool needBreacher, Random rng, ArmorGate gate = null)
+        /// <param name="spread">0 = dotation de référence ; 1 = variante la plus éloignée (réglage d'uniformisation).</param>
+        public static Loadout BuildLoadout(FactionDef f, TierDef tier, bool needBreacher, Random rng, ArmorGate gate = null, float spread = 0f)
         {
             FactionTables t = TablesFor(f);
             var lo = new Loadout();
             float wb = tier.weaponBudget;
-            lo.weapons[Role.Main] = PickTop(WeaponCands(t, wb, d => d.IsRangedWeapon && !IsDestructive(d) && !IsHeavy(d) && !IsSniper(d) && !IsGrenadeOrSingleUse(d)), rng);
-            lo.weapons[Role.Melee] = PickTop(WeaponCands(t, wb, d => d.IsMeleeWeapon && !IsDestructive(d)), rng);
-            if (tier.heavyShare > 0f) lo.weapons[Role.Heavy] = PickTop(WeaponCands(t, wb, d => d.IsRangedWeapon && IsHeavy(d) && !IsDestructive(d)), rng);
-            if (tier.sniperShare > 0f) lo.weapons[Role.Sniper] = PickTop(WeaponCands(t, wb, d => d.IsRangedWeapon && IsSniper(d)), rng);
+            lo.weapons[Role.Main] = PickTop(WeaponCands(t, wb, d => d.IsRangedWeapon && !IsDestructive(d) && !IsHeavy(d) && !IsSniper(d) && !IsGrenadeOrSingleUse(d)), rng, spread);
+            lo.weapons[Role.Melee] = PickTop(WeaponCands(t, wb, d => d.IsMeleeWeapon && !IsDestructive(d)), rng, spread);
+            if (tier.heavyShare > 0f) lo.weapons[Role.Heavy] = PickTop(WeaponCands(t, wb, d => d.IsRangedWeapon && IsHeavy(d) && !IsDestructive(d)), rng, spread);
+            if (tier.sniperShare > 0f) lo.weapons[Role.Sniper] = PickTop(WeaponCands(t, wb, d => d.IsRangedWeapon && IsSniper(d)), rng, spread);
             if (tier.breacherShare > 0f || needBreacher)
             {
-                ThingStuffPair? br = PickTop(WeaponCands(t, wb, IsDestructive), rng);
+                ThingStuffPair? br = PickTop(WeaponCands(t, wb, IsDestructive), rng, spread);
                 // Raid de brèche/sape : sans arme destructrice la stratégie échoue -> on ignore les tags en dernier recours
                 if (!br.HasValue && needBreacher)
-                    br = PickTop(WeaponCands(t, Math.Max(wb, 1500f), d => IsDestructive(d) && (d.techLevel <= f.techLevel || d.techLevel == TechLevel.Undefined), ignoreTags: true), rng);
+                    br = PickTop(WeaponCands(t, Math.Max(wb, 1500f), d => IsDestructive(d) && (d.techLevel <= f.techLevel || d.techLevel == TechLevel.Undefined), ignoreTags: true), rng, spread);
                 lo.weapons[Role.Breacher] = br;
             }
             if (!lo.weapons[Role.Main].HasValue)
@@ -475,13 +486,13 @@ namespace HardenedRaids
             // Armure : tireurs sans aucun bouclier ; brèche / corps à corps peuvent prendre boucliers et armures à bouclier
             // budget arme non dépensé : réservé à la couverture obligatoire (pantalon...), jamais au blindage
             float Slack(Role r) => Math.Max(0f, wb - (lo.WeaponFor(r)?.Price ?? 0f));
-            lo.apparel = BuildApparelSet(t, tier.apparelBudget, rng, gate: gate, coverFund: Slack(Role.Main));
+            lo.apparel = BuildApparelSet(t, tier.apparelBudget, rng, gate: gate, coverFund: Slack(Role.Main), spread: spread);
             foreach (Role r in new[] { Role.Breacher, Role.Melee })
             {
                 if (r == Role.Breacher && !lo.weapons.ContainsKey(Role.Breacher)) continue;
                 if (r == Role.Melee && tier.meleeShare <= 0f) continue;
                 ThingDef w = lo.WeaponFor(r)?.thing;
-                List<ThingStuffPair> assault = BuildApparelSet(t, tier.apparelBudget, rng, shields: true, weapon: w, gate: gate, coverFund: Slack(r));
+                List<ThingStuffPair> assault = BuildApparelSet(t, tier.apparelBudget, rng, shields: true, weapon: w, gate: gate, coverFund: Slack(r), spread: spread);
                 if (assault.Any(p => IsShieldGear(p.thing))) lo.roleApparel[r] = assault;
             }
             return lo;
