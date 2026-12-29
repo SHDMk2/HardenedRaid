@@ -19,6 +19,14 @@ namespace HardenedRaids
         /// <summary>Matière permise : factions industrielles et au-delà sans limite (comme vanilla), sinon pas au-dessus de leur niveau.</summary>
         public bool StuffAllowed(ThingDef stuff) =>
             stuff == null || tech >= TechLevel.Industrial || tech == TechLevel.Undefined || Loadouts.StuffTech(stuff) <= tech;
+
+        /// <summary>Vêtement / armure permis : même règle que les matières, sur le niveau de l'objet.</summary>
+        public bool ItemAllowed(ThingDef d) =>
+            tech >= TechLevel.Industrial || tech == TechLevel.Undefined || d.techLevel <= tech;
+
+        /// <summary>Pièces au-dessus du niveau de la faction que vanilla impose à un pawnkind (armure de plates des chefs tribaux) :
+        /// pour ce pawnkind seulement, jamais pour le reste de la faction.</summary>
+        public Dictionary<PawnKindDef, List<ThingDef>> imposed = new Dictionary<PawnKindDef, List<ThingDef>>();
     }
 
     /// <summary>Dotation uniforme d'un groupe.</summary>
@@ -29,7 +37,11 @@ namespace HardenedRaids
         public Dictionary<Role, List<ThingStuffPair>> roleApparel = new Dictionary<Role, List<ThingStuffPair>>();
         public Dictionary<Role, ThingStuffPair?> weapons = new Dictionary<Role, ThingStuffPair?>();
 
-        public List<ThingStuffPair> ApparelFor(Role r) =>
+        /// <summary>Dotation des pawnkinds à pièce imposée (chefs tribaux), prioritaire sur celle du rôle.</summary>
+        public Dictionary<PawnKindDef, List<ThingStuffPair>> kindApparel = new Dictionary<PawnKindDef, List<ThingStuffPair>>();
+
+        public List<ThingStuffPair> ApparelFor(Role r, PawnKindDef kind = null) =>
+            kind != null && kindApparel.TryGetValue(kind, out var k) && k.Count > 0 ? k :
             roleApparel.TryGetValue(r, out var l) && l != null && l.Count > 0 ? l : apparel;
 
         public ThingStuffPair? WeaponFor(Role r)
@@ -58,7 +70,9 @@ namespace HardenedRaids
                 if (weapons.TryGetValue(r, out var w) && w.HasValue) parts.Add($"{r}={Label(w.Value)}");
             string assault = string.Join(" ; ", roleApparel.Where(kv => kv.Value != null && kv.Value.Count > 0)
                 .Select(kv => $"{kv.Key}: {string.Join(", ", kv.Value.Select(Label))}"));
-            return $"armure: {ap}" + (assault.Length > 0 ? $" | assaut: {assault}" : "") + $" | armes: {string.Join(", ", parts)}";
+            string chiefs = string.Join(" ; ", kindApparel.Where(kv => kv.Value.Count > 0)
+                .Select(kv => $"{kv.Key.defName}: {string.Join(", ", kv.Value.Select(Label))}"));
+            return $"armure: {ap}" + (assault.Length > 0 ? $" | assaut: {assault}" : "") + (chiefs.Length > 0 ? $" | chefs: {chiefs}" : "") + $" | armes: {string.Join(", ", parts)}";
         }
 
         public static string Label(ThingStuffPair p) => p.stuff != null ? $"{p.thing.label} ({p.stuff.label})" : p.thing.label;
@@ -115,7 +129,17 @@ namespace HardenedRaids
             {
                 if (k.RaceProps == null || !k.RaceProps.Humanlike) continue;
                 if (k.apparelTags != null) t.apparelTags.AddRange(k.apparelTags);
-                if (k.apparelRequired != null) foreach (ThingDef d in k.apparelRequired) if (d.apparel?.tags != null) t.apparelTags.AddRange(d.apparel.tags);
+                if (k.apparelRequired != null)
+                    foreach (ThingDef d in k.apparelRequired)
+                    {
+                        if (d.apparel == null) continue;
+                        if (!t.ItemAllowed(d))
+                        {
+                            if (!t.imposed.TryGetValue(k, out var list)) t.imposed[k] = list = new List<ThingDef>();
+                            if (!list.Contains(d)) list.Add(d);
+                        }
+                        else if (d.apparel.tags != null) t.apparelTags.AddRange(d.apparel.tags);
+                    }
                 if (k.weaponTags != null) t.weaponTags.AddRange(k.weaponTags);
                 if (k.techHediffsTags != null) t.implantTags.AddRange(k.techHediffsTags);
             }
@@ -292,14 +316,15 @@ namespace HardenedRaids
         /// <param name="shields">false : aucun équipement bouclier ; true : autorisés s'ils ne gênent pas <paramref name="weapon"/>.</param>
         /// <param name="spread">0 = dotation de référence ; 1 = choix très dispersé (variantes, réglage d'uniformisation).</param>
         /// <param name="coverFund">argent en plus (reste du budget arme), seulement pour couvrir les zones obligatoires.</param>
+        /// <param name="imposed">pièces posées d'office, avant tout le reste (armure de plates d'un chef tribal).</param>
         public static List<ThingStuffPair> BuildApparelSet(FactionTables t, float budget, Random rng, bool shields = false, ThingDef weapon = null, ArmorGate gate = null,
-                                                           float coverFund = 0f, float spread = 0f)
+                                                           float coverFund = 0f, float spread = 0f, List<ThingDef> imposed = null)
         {
             var set = new List<ThingStuffPair>();
             if (apparelPairs == null) return set;
-            List<ThingStuffPair> cands = apparelPairs.Where(p => p.Price <= budget + coverFund && t.StuffAllowed(p.stuff) && Intersects(p.thing.apparel.tags, t.apparelTags) && (gate == null || gate.Allows(p))
+            List<ThingStuffPair> cands = apparelPairs.Where(p => p.Price <= budget + coverFund && t.StuffAllowed(p.stuff) && t.ItemAllowed(p.thing) && Intersects(p.thing.apparel.tags, t.apparelTags) && (gate == null || gate.Allows(p))
                                                                  && (shields ? !BlocksWeapon(p.thing, weapon) : !IsShieldGear(p.thing))).ToList();
-            if (cands.Count == 0) return set;
+            if (cands.Count == 0 && imposed == null) return set;
             float left = budget, fund = coverFund;
             var jitter = new Dictionary<ThingStuffPair, float>();
             float J(ThingStuffPair p)
@@ -319,6 +344,18 @@ namespace HardenedRaids
                 var s2 = new List<ThingStuffPair>(set) { p };
                 return l2 - Math.Max(0f, CheapestCover(s2, cands).Sum(x => x.Price) - f2) >= 0f;
             }
+
+            // 0. Pièces imposées : la meilleure matière payable et permise par le plafond d'armure, sinon la moins chère (comme vanilla, toujours portée)
+            if (imposed != null)
+                foreach (ThingDef d in imposed)
+                {
+                    List<ThingStuffPair> opts = apparelPairs.Where(p => p.thing == d && t.StuffAllowed(p.stuff) && Compatible(set, p)).ToList();
+                    if (opts.Count == 0) continue;
+                    ThingStuffPair pick = opts.Where(p => p.Price <= left && (gate == null || gate.Allows(p))).OrderByDescending(J).Cast<ThingStuffPair?>().FirstOrDefault()
+                                          ?? opts.OrderBy(p => p.Price).First();
+                    set.Add(pick);
+                    left -= pick.Price;
+                }
 
             // 1. Combat Extended : un équipement de portage (gilet tactique / sac) pour les munitions
             if (carryBulk != null)
@@ -388,6 +425,17 @@ namespace HardenedRaids
                 set.Add(p);
                 left -= p.Price;
             }
+
+            // 5. Dessous : une tenue à même la peau sur les jambes, même sous une armure intégrale. Choisie en dernier, seulement si elle est
+            // compatible avec tout le reste : elle ne remplace ni n'allège jamais l'armure. La moins chère, au besoin en dépassement
+            // du budget (le prix du raider suit la dotation réelle).
+            bool Under(ThingStuffPair p) => p.thing.apparel.layers.Contains(ApparelLayerDefOf.OnSkin) && Covers(p, BodyPartGroupDefOf.Legs);
+            if (!set.Any(Under))
+            {
+                ThingStuffPair? under = cands.Where(p => Under(p) && Compatible(set, p))
+                    .OrderBy(p => p.Price).Cast<ThingStuffPair?>().FirstOrDefault();
+                if (under.HasValue) set.Add(under.Value);
+            }
             return set;
         }
 
@@ -396,7 +444,7 @@ namespace HardenedRaids
         {
             if (apparelPairs == null) return null;
             return apparelPairs
-                .Where(p => Intersects(p.thing.apparel.tags, t.apparelTags) && t.StuffAllowed(p.stuff) && p.InsulationCold > 0f
+                .Where(p => Intersects(p.thing.apparel.tags, t.apparelTags) && t.StuffAllowed(p.stuff) && t.ItemAllowed(p.thing) && p.InsulationCold > 0f
                             && p.thing.apparel.PawnCanWear(pawn) && pawn.apparel.CanWearWithoutDroppingAnything(p.thing))
                 .OrderByDescending(p => System.Math.Min(p.InsulationCold, neededInsulation) - p.Price * 0.0001f)
                 .Cast<ThingStuffPair?>().FirstOrDefault();
@@ -495,6 +543,9 @@ namespace HardenedRaids
                 List<ThingStuffPair> assault = BuildApparelSet(t, tier.apparelBudget, rng, shields: true, weapon: w, gate: gate, coverFund: Slack(r), spread: spread);
                 if (assault.Any(p => IsShieldGear(p.thing))) lo.roleApparel[r] = assault;
             }
+            // chefs tribaux : leur armure imposée par vanilla, le reste au niveau de la faction (aucun tirage si la faction n'en a pas)
+            foreach (KeyValuePair<PawnKindDef, List<ThingDef>> kv in t.imposed)
+                lo.kindApparel[kv.Key] = BuildApparelSet(t, tier.apparelBudget, rng, gate: gate, coverFund: Slack(Role.Main), spread: spread, imposed: kv.Value);
             return lo;
         }
 

@@ -43,7 +43,7 @@ et ligne « armure : … » du plan de raid (mode dev → Hardened Raids → ape
 13. Aperçu de raid tribal (impids ou tribu vanilla) aux paliers N2, N4, N5 : aucune pièce en synthread ou hyperweave,
     armes comprises. Raid pirate T4-T5 : rien ne change par rapport à avant (hyperweave possible, comme vanilla).
 14. Les mêmes aperçus : chaque dotation contient une pièce qui couvre les jambes (pantalon, tenue tribale, armure
-    intégrale) et une qui couvre le torse. Avec une armure de marine ou une tenue tribale, pas de pantalon en plus.
+    intégrale) et une qui couvre le torse. Voir F pour le dessous.
 15. Raid réel tribal et pirate : aucun raider sans pantalon ; le blindage (armure + casque) est le même qu'avant à
     budget égal.
 16. Avec Combat Extended : le gilet tactique / sac est toujours là, et le pantalon aussi.
@@ -63,3 +63,15 @@ lignes « variante N (x %) ».
 21. Raid en plusieurs vagues à 50 % : les vagues suivantes ont les mêmes variantes que la première.
 22. Gros raid (300 raiders, 0 %) : pas de gel notable au déclenchement (8 variantes × 2 groupes à calculer).
 23. Le réglage se sauvegarde (quitter / relancer le jeu) et s'affiche en anglais et en français.
+
+## F. Niveau des objets et dessous (raid impid du 2026-12-29)
+
+Les lignes de log demandent l'option « Journal détaillé (log) » des réglages du mod.
+
+24. Aperçu puis raid réel impid / tribal, tous paliers : aucun vêtement ni armure médiéval (plates, cotte de mailles, gambison…)
+    sur les raiders ordinaires. Seuls les chefs (`Tribal_ChiefMelee`, `Tribal_ChiefRanged`) portent l'armure de plates : partie
+    « chefs: » de l'aperçu.
+25. Chaque dotation a une pièce à même la peau sur les jambes, y compris sous une armure intégrale, sauf si aucune pièce de la
+    faction n'est compatible.
+26. L'armure lourde n'est jamais remplacée par une légère à cause du dessous : raid pirate T3 à T5, mêmes armures et casques
+    qu'avant, avec au plus un pantalon en plus.
