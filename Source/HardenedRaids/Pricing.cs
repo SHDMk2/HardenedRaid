@@ -143,9 +143,9 @@ namespace HardenedRaids
             static bool Eligible(PawnGenOption o) => o.kind != null && o.kind.isFighter && !o.kind.factionLeader && o.kind.RaceProps != null && o.kind.RaceProps.Humanlike;
         }
 
-        public static float GearValue(Loadout lo, Role role)
+        public static float GearValue(Loadout lo, Role role, PawnKindDef kind = null)
         {
-            float v = lo.ApparelFor(role).Sum(p => p.Price);
+            float v = lo.ApparelFor(role, kind).Sum(p => p.Price);
             ThingStuffPair? w = lo.WeaponFor(role);
             if (w.HasValue) v += w.Value.Price;
             ThingStuffPair? side = lo.SidearmFor(role);
@@ -194,7 +194,7 @@ namespace HardenedRaids
         public static float SlotPrice(Slot s, Pawn pawn = null)
         {
             int len = Tiers.LadderFor(s.faction.def).Length;
-            float dollars = GearValue(s.loadout, s.role) * QualityModel.ExpectedValueFactor(s.rank, s.tierIndex, len);
+            float dollars = GearValue(s.loadout, s.role, s.kind) * QualityModel.ExpectedValueFactor(s.rank, s.tierIndex, len);
             if (pawn != null)
             {
                 if (s.installed != null) dollars += s.installed.Sum(d => d.BaseMarketValue);

@@ -343,7 +343,7 @@ namespace HardenedRaids
         /// <returns>false si rien n'a pu être porté (on laisse alors vanilla faire)</returns>
         public static bool WearLoadout(Pawn pawn, Slot s, PawnGenerationRequest request)
         {
-            List<ThingStuffPair> set = s.loadout.ApparelFor(s.role);
+            List<ThingStuffPair> set = s.loadout.ApparelFor(s.role, s.kind);
             if (set.Count == 0) return false;
             pawn.apparel.DestroyAll();
             int worn = 0;
